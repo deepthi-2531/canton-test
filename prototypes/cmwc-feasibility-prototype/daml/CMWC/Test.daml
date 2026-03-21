@@ -1,0 +1,90 @@
+module CMWC.Test where
+
+import DA.Assert
+import DA.Optional
+import DA.Time
+import Daml.Script
+
+import CMWC.Workflow
+
+setupTrade : Script (Party, Party, Party, Party, ContractId TradeAgreement)
+setupTrade = script do
+  assetManager <- allocateParty "AssetManager"
+  broker <- allocateParty "Broker"
+  ccp <- allocateParty "CCP"
+  custodian <- allocateParty "Custodian"
+  tradeCid <- submitMulti [assetManager, broker] [] do
+    createCmd TradeAgreement with
+      workflowId = "wf-1"
+      assetManager
+      broker
+      ccp
+      custodian
+      instrument = "ACME"
+      quantity = 100
+      price = 42.50
+      settlementDate = "2026-03-31"
+  pure (assetManager, broker, ccp, custodian, tradeCid)
+
+visibilityAndAttestation : Script ()
+visibilityAndAttestation = script do
+  (assetManager, broker, ccp, custodian, tradeCid) <- setupTrade
+
+  Some _ <- queryContractId @TradeAgreement assetManager tradeCid
+  Some _ <- queryContractId @TradeAgreement broker tradeCid
+  None <- queryContractId @TradeAgreement ccp tradeCid
+  None <- queryContractId @TradeAgreement custodian tradeCid
+
+  novationCid <- submit broker do
+    exerciseCmd tradeCid SubmitForNovation
+
+  None <- queryContractId @TradeAgreement broker tradeCid
+  Some _ <- queryContractId @NovationProposal ccp novationCid
+
+  (buyLegCid, sellLegCid, cashCheckCid, awaitingCid) <- submit ccp do
+    exerciseCmd novationCid AcceptNovation
+
+  Some _ <- queryContractId @BuyLeg assetManager buyLegCid
+  None <- queryContractId @BuyLeg broker buyLegCid
+  Some _ <- queryContractId @BuyLeg ccp buyLegCid
+
+  Some _ <- queryContractId @SellLeg broker sellLegCid
+  None <- queryContractId @SellLeg assetManager sellLegCid
+  Some _ <- queryContractId @SellLeg ccp sellLegCid
+
+  Some _ <- queryContractId @CashReserveCheck custodian cashCheckCid
+  Some _ <- queryContractId @CashReserveCheck assetManager cashCheckCid
+  None <- queryContractId @CashReserveCheck broker cashCheckCid
+
+  Some _ <- queryContractId @AwaitingStep custodian awaitingCid
+  None <- queryContractId @AwaitingStep broker awaitingCid
+
+  attestationCid <- submit custodian do
+    exerciseCmd cashCheckCid ProvideAttestation
+
+  None <- queryContractId @AwaitingStep custodian awaitingCid
+  Some _ <- queryContractId @LocalAttestation assetManager attestationCid
+  Some _ <- queryContractId @LocalAttestation custodian attestationCid
+  None <- queryContractId @LocalAttestation broker attestationCid
+  pure ()
+
+timeoutNeedsActor : Script ()
+timeoutNeedsActor = script do
+  (assetManager, broker, ccp, custodian, tradeCid) <- setupTrade
+  novationCid <- submit broker do
+    exerciseCmd tradeCid SubmitForNovation
+
+  (_, _, cashCheckCid, awaitingCid) <- submit ccp do
+    exerciseCmd novationCid AcceptNovation
+
+  passTime (hours 2)
+
+  terminalCid <- submit ccp do
+    exerciseCmd cashCheckCid ExpireIfPastDeadline
+
+  None <- queryContractId @AwaitingStep custodian awaitingCid
+  Some terminal <- queryContractId @WorkflowTerminal assetManager terminalCid
+  terminal.status === "AttestationTimeout"
+  Some _ <- queryContractId @WorkflowTerminal broker terminalCid
+  Some _ <- queryContractId @WorkflowTerminal custodian terminalCid
+  pure ()

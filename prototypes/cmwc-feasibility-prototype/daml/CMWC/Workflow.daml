@@ -1,0 +1,211 @@
+module CMWC.Workflow where
+
+import DA.Assert (assertDeadlineExceeded)
+import DA.Time (addRelTime, hours)
+
+-- A lightweight signal visible only to the responsible party and the coordinator.
+template AwaitingStep
+  with
+    workflowId : Text
+    coordinator : Party
+    responsibleParty : Party
+    stepTag : Text
+    summary : Text
+  where
+    signatory coordinator
+    observer responsibleParty
+
+-- A bilateral trade visible only to the original negotiating parties.
+template TradeAgreement
+  with
+    workflowId : Text
+    assetManager : Party
+    broker : Party
+    ccp : Party
+    custodian : Party
+    instrument : Text
+    quantity : Int
+    price : Decimal
+    settlementDate : Text
+  where
+    signatory assetManager, broker
+
+    -- This choice proves the first important point: Daml can hand off from one
+    -- contract shape to another, but in practice that handoff is typed and
+    -- scenario-specific rather than a universal "create any target types" primitive.
+    choice SubmitForNovation : ContractId NovationProposal
+      controller broker
+      do
+        create NovationProposal with
+          workflowId
+          assetManager
+          broker
+          ccp
+          custodian
+          instrument
+          quantity
+          price
+          settlementDate
+
+-- A staging contract that brings the CCP into the workflow without forcing the
+-- bilateral trade contract itself to be visible to the CCP in phase 1.
+template NovationProposal
+  with
+    workflowId : Text
+    assetManager : Party
+    broker : Party
+    ccp : Party
+    custodian : Party
+    instrument : Text
+    quantity : Int
+    price : Decimal
+    settlementDate : Text
+  where
+    signatory assetManager, broker
+    observer ccp
+
+    choice AcceptNovation
+      : (ContractId BuyLeg, ContractId SellLeg, ContractId CashReserveCheck, ContractId AwaitingStep)
+      controller ccp
+      do
+        buyLegCid <- create BuyLeg with
+          workflowId
+          assetManager
+          ccp
+          instrument
+          quantity
+          price
+          settlementDate
+
+        sellLegCid <- create SellLeg with
+          workflowId
+          broker
+          ccp
+          instrument
+          quantity
+          price
+          settlementDate
+
+        awaitingCid <- create AwaitingStep with
+          workflowId
+          coordinator = ccp
+          responsibleParty = custodian
+          stepTag = "cash-reserve-check"
+          summary = "Custodian action required"
+
+        now <- getTime
+        cashReserveCheckCid <- create CashReserveCheck with
+          workflowId
+          ccp
+          broker
+          assetManager
+          custodian
+          buyLegCid
+          awaitingStepCid = awaitingCid
+          expiresAt = addRelTime now (hours 1)
+
+        pure (buyLegCid, sellLegCid, cashReserveCheckCid, awaitingCid)
+
+template BuyLeg
+  with
+    workflowId : Text
+    assetManager : Party
+    ccp : Party
+    instrument : Text
+    quantity : Int
+    price : Decimal
+    settlementDate : Text
+  where
+    signatory assetManager, ccp
+
+template SellLeg
+  with
+    workflowId : Text
+    broker : Party
+    ccp : Party
+    instrument : Text
+    quantity : Int
+    price : Decimal
+    settlementDate : Text
+  where
+    signatory broker, ccp
+
+-- A request contract that makes the attestation path Canton-native and auditable.
+template CashReserveCheck
+  with
+    workflowId : Text
+    ccp : Party
+    broker : Party
+    assetManager : Party
+    custodian : Party
+    buyLegCid : ContractId BuyLeg
+    awaitingStepCid : ContractId AwaitingStep
+    expiresAt : Time
+  where
+    signatory ccp
+    observer custodian, assetManager
+
+    -- This proves a stronger and more feasible pattern than "a third party
+    -- directly creates an attestation about a contract they cannot see".
+    -- The attestation is created from a request contract visible to both the
+    -- coordinator and the attestor.
+    choice ProvideAttestation : ContractId LocalAttestation
+      controller custodian
+      do
+        archive awaitingStepCid
+        create LocalAttestation with
+          workflowId
+          coordinator = ccp
+          attestor = custodian
+          beneficiary = assetManager
+          summary = "Cash reserved"
+          relatedBuyLegCid = buyLegCid
+
+    choice RejectAttestation : ContractId WorkflowTerminal
+      with
+        reason : Text
+      controller custodian
+      do
+        archive awaitingStepCid
+        create WorkflowTerminal with
+          workflowId
+          coordinator = ccp
+          viewers = [assetManager, broker, custodian]
+          status = "Rejected"
+          reason
+
+    -- Important: this is not automatic. An explicit actor must exercise it.
+    choice ExpireIfPastDeadline : ContractId WorkflowTerminal
+      controller ccp
+      do
+        assertDeadlineExceeded "expiresAt" expiresAt
+        archive awaitingStepCid
+        create WorkflowTerminal with
+          workflowId
+          coordinator = ccp
+          viewers = [assetManager, broker, custodian]
+          status = "AttestationTimeout"
+          reason = "Cash attestation deadline exceeded"
+
+template LocalAttestation
+  with
+    workflowId : Text
+    coordinator : Party
+    attestor : Party
+    beneficiary : Party
+    summary : Text
+    relatedBuyLegCid : ContractId BuyLeg
+  where
+    signatory coordinator
+    observer attestor, beneficiary
+
+template WorkflowTerminal
+  with
+    workflowId : Text
+    coordinator : Party
+    viewers : [Party]
+    status : Text
+    reason : Text
+  where
+    signatory coordinator
+    observer viewers
