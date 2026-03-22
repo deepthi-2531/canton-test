@@ -1,0 +1,373 @@
+# Development Fund Proposal: Canton Intent Relay — Structured Pre-Commit Coordination Toolkit
+
+**Author:*Deepthi*
+**Status:** Submitted
+**Created:** 2026-03-22
+
+---
+
+## Abstract
+
+This proposal requests funding for an open-source toolkit that enables **structured pre-commit coordination** between Canton-connected systems through a reusable **intent-based interaction model**.
+
+Many enterprise workflows fail not because of execution issues, but because participants submit transactions before they are fully aligned on terms, constraints, or readiness. Existing solutions either overuse ledger transactions for coordination or rely on fragmented off-ledger negotiation logic.
+
+The proposed project, **Canton Intent Relay**, introduces a shared framework for:
+
+* expressing structured **pre-commit intents**
+* validating constraints before execution
+* coordinating multi-party agreement
+* ensuring only **execution-ready actions** reach Canton and Daml workflows
+
+The goal is not to replace ledger transactions or introduce a new execution layer. Instead, the goal is to provide a reusable **intent coordination layer** that improves the quality, success rate, and efficiency of downstream Canton-based execution.
+
+---
+
+## Specification
+
+### 1. Objective
+
+The objective is to reduce failed or premature Canton submissions by introducing a standardized approach to:
+
+* intent expression
+* constraint validation
+* multi-party coordination
+* readiness confirmation
+
+The intended outcome is that a Canton-integrated system can:
+
+* define a structured intent before execution
+* validate that intent locally and with counterparties
+* iteratively refine or negotiate intent
+* only submit transactions when all parties are aligned and constraints are satisfied
+
+This improves reliability while reducing unnecessary ledger load.
+
+---
+
+### 1.1 Intent Plane vs Execution Plane
+
+This proposal introduces a clear architectural separation:
+
+* **Intent Plane**
+  Handles non-final, structured coordination of proposed actions
+
+* **Execution Plane**
+  Handles final, durable state transitions via Canton and Daml
+
+The Intent Relay operates strictly within the **intent plane**.
+
+Key principle:
+
+> Intents are *not* transactions. They are preparatory agreements that precede transactions.
+
+---
+
+### 2. Implementation Mechanics
+
+The project will deliver:
+
+* a JVM-based intent relay node
+* a TypeScript SDK for application integration
+* a schema library for structured intents
+* validation and negotiation utilities
+* a reference application demonstrating intent-to-execution flow
+
+---
+
+#### A. Intent Envelope Model
+
+The core abstraction is the `IntentEnvelope`, which includes:
+
+* `intentId`
+* `intentType`
+* `initiator`
+* `counterparties`
+* `proposedState`
+* `constraints`
+* `validationRules`
+* `status` (proposed / revised / accepted / rejected)
+* `version`
+* `expiresAt`
+* `correlationId`
+* `readinessState`
+
+Key constraints:
+
+* intents are explicitly **non-final**
+* intents cannot be used as proof of ledger state
+* execution must occur through standard Canton/Daml workflows
+
+---
+
+#### B. Intent Lifecycle
+
+The standard lifecycle is:
+
+1. A participant proposes an intent
+2. Counterparties evaluate constraints
+3. Responses include:
+
+   * accept
+   * reject
+   * counter-propose
+4. Intent evolves through versioned updates
+5. Once aligned, intent is marked **execution-ready**
+6. A formal Canton/Daml transaction is submitted
+
+This ensures only validated and agreed-upon actions reach the ledger.
+
+---
+
+#### C. Validation Framework
+
+The toolkit provides:
+
+* local validation hooks (risk, limits, compliance)
+* shared constraint schemas
+* pluggable validation modules
+
+Validation occurs:
+
+* before sending intents
+* upon receiving intents
+* before marking execution readiness
+
+---
+
+#### D. Coordination Guarantees
+
+The system provides:
+
+* version control for intents
+* deterministic conflict detection
+* idempotent updates
+* expiry and invalidation rules
+* readiness evaluation
+
+The system does **not** provide:
+
+* ledger finality
+* non-repudiation guarantees
+* settlement assurances
+
+---
+
+#### E. Integration with Canton
+
+The reference implementation demonstrates:
+
+* mapping finalized intents into Canton/Daml commands
+* ensuring all constraints are satisfied before submission
+* maintaining strict separation between coordination and execution
+
+---
+
+### 3. Architectural Alignment
+
+This proposal aligns with Canton architecture by:
+
+* preserving the ledger as the source of truth
+* avoiding misuse of transactions for coordination
+* improving the quality of submitted transactions
+
+It complements Daml by ensuring that:
+
+* inputs to workflows are already validated and agreed upon
+* execution failures are minimized
+
+---
+
+### 4. Delivery Scope
+
+The initial release is intentionally scoped to:
+
+* point-to-point and small group coordination
+* one intent schema family
+* one lifecycle model
+* one execution handoff pattern
+* one reference application
+
+This keeps the implementation focused and reviewable.
+
+---
+
+### 5. Implementation Plan
+
+#### Phase 1: Intent Schema and SDK
+
+* define `IntentEnvelope` structure
+* build TypeScript SDK
+* implement validation interfaces
+* document intent lifecycle model
+
+---
+
+#### Phase 2: JVM Relay Node and Coordination Engine
+
+* implement intent relay service
+* handle routing and lifecycle tracking
+* implement versioning and reconciliation logic
+* add expiry and conflict detection
+
+---
+
+#### Phase 3: Reference Application and Execution Bridge
+
+* demonstrate negotiation workflow
+* implement validation and readiness checks
+* show end-to-end flow into Canton/Daml transaction
+* publish integration guides and documentation
+
+---
+
+### 6. Risks and Mitigations
+
+* **Misuse as execution layer**
+  → Strict documentation and enforced non-final semantics
+
+* **Overly complex schemas**
+  → Provide minimal reference implementations
+
+* **Coordination overhead**
+  → Keep lifecycle lightweight and bounded
+
+* **Overlap with signaling solutions**
+  → Clearly position as structured coordination, not transport
+
+---
+
+### 7. Backward Compatibility
+
+No backward compatibility impact.
+
+This is an additive toolkit that does not modify Canton protocol or ledger behavior.
+
+---
+
+## Use Cases
+
+### Use Case 1: Trade Intent Negotiation
+
+Participants align on trade parameters before submitting a final transaction.
+
+---
+
+### Use Case 2: Multi-Party Workflow Coordination
+
+Multiple parties validate readiness before initiating execution.
+
+---
+
+### Use Case 3: Conditional Execution Planning
+
+Transactions are only submitted when predefined conditions are satisfied.
+
+---
+
+### Use Case 4: Smart Counterparty Selection
+
+Intent is evaluated across multiple candidates before final selection.
+
+---
+
+### Use Case 5: Compliance Pre-Validation
+
+Workflows are pre-validated against policies before reaching the ledger.
+
+---
+
+## Milestones and Deliverables
+
+### Milestone 1: Protocol and SDK Foundation
+
+* **Estimated Delivery:** 4 weeks
+* Intent schema definition
+* TypeScript SDK
+* Validation framework
+* Documentation
+
+---
+
+### Milestone 2: Relay Node and Lifecycle Engine
+
+* **Estimated Delivery:** 5 weeks
+* JVM relay implementation
+* Intent lifecycle management
+* Versioning and conflict resolution
+* Expiry and readiness logic
+
+---
+
+### Milestone 3: Reference Applications and Integration Guides
+
+* **Estimated Delivery:** 4 weeks
+* negotiation workflow example
+* execution handoff demonstration
+* integration documentation
+* operator guidance
+
+---
+
+## Acceptance Criteria
+
+* working intent relay toolkit
+* published schema and SDK
+* demonstrated lifecycle with negotiation and validation
+* successful execution handoff into Canton/Daml
+* clear documentation on intended use and limitations
+
+---
+
+## Funding
+
+**Total Funding Request:** 2,400,000 CC
+
+### Breakdown
+
+* Milestone 1: 700,000 CC
+* Milestone 2: 900,000 CC
+* Milestone 3: 800,000 CC
+
+---
+
+## Motivation
+
+Many failures in distributed workflows stem from poor coordination before execution.
+
+This proposal addresses that gap by introducing:
+
+* structured intent communication
+* shared validation logic
+* coordinated readiness
+
+This reduces waste, improves reliability, and strengthens Canton-based systems.
+
+---
+
+## Rationale
+
+This project is valuable because it:
+
+* improves transaction success rates
+* reduces unnecessary ledger usage
+* provides reusable coordination patterns
+* complements existing Canton and Daml workflows
+
+It does not replace execution—it ensures execution happens under the right conditions.
+
+---
+
+## Conclusion
+
+**Canton Intent Relay** introduces a disciplined, reusable approach to pre-commit coordination.
+
+By separating intent from execution, it helps teams:
+
+* align faster
+* validate earlier
+* execute more reliably
+
+The result is a stronger, more efficient Canton ecosystem built on better-prepared transactions.
+
+---
